@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3Dプリント 造形時間の計算</title>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Chivo+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e8edf0;--panel:#f7f9fa;--ink:#16262b;--mute:#5d7077;--line:#c7d2d7;--accent:#0f5c63;--on:#fff;--hot:#c27800;--bad:#b3261e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121c20;--panel:#1b292e;--ink:#e6eef0;--mute:#8da3aa;--line:#2f444b;--accent:#4fb3bb;--on:#08181b;--hot:#f2a93b;--bad:#ff8a80}}
+:root[data-theme="dark"]{--bg:#121c20;--panel:#1b292e;--ink:#e6eef0;--mute:#8da3aa;--line:#2f444b;--accent:#4fb3bb;--on:#08181b;--hot:#f2a93b;--bad:#ff8a80}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.6}
+main{max-width:680px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.25rem;margin:0 0 4px}
+h2{font-size:1rem;margin:0 0 10px}
+.lead{color:var(--mute);margin:0 0 16px;font-size:.9rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--ink);padding:7px 12px;border-radius:999px;font:inherit;font-size:.9rem;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.chip:disabled{opacity:.5;cursor:not-allowed}
+.note{font-size:.85rem;color:var(--mute);margin:8px 0 0}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.gridp{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+label{display:block;font-size:.82rem;color:var(--mute);margin:10px 0 4px}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px;width:100%}
+input[type=checkbox]{width:auto}
+.chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:.9rem}
+button.btn{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px;cursor:pointer;background:var(--accent);color:var(--on);width:100%}
+button.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.btn:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.status{margin:10px 0 0;font-weight:700}
+.ok{color:var(--accent)}.ng{color:var(--bad)}
+.big{font-family:"Chivo Mono",ui-monospace,monospace;font-weight:700;font-size:clamp(1.7rem,8vw,2.4rem);margin:14px 0 0;color:var(--hot)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0 0;font-size:.92rem}
+.facts dt{color:var(--mute)}.facts dd{margin:0;font-family:"Chivo Mono",ui-monospace,monospace}
+.clock{font-family:"Chivo Mono",ui-monospace,monospace;font-weight:700;font-size:clamp(2.2rem,12vw,3.4rem);text-align:center;margin:8px 0 0}
+.clock.run{color:var(--hot)}
+.sub{text-align:center;color:var(--mute);min-height:1.6em;margin:0 0 12px;font-size:.9rem}
+.row{display:flex;gap:8px}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.n,th.n{text-align:right;font-family:"Chivo Mono",ui-monospace,monospace}
+.scroll{overflow-x:auto}
+.empty{color:var(--mute);margin:0}
+.x{background:none;border:0;color:var(--mute);cursor:pointer;font:inherit;padding:2px 6px}
+summary{cursor:pointer;color:var(--accent);margin-top:10px;font-size:.9rem}
+canvas{width:100%;height:min(62vh,460px);min-height:300px;display:block;border:1px solid var(--line);border-radius:8px;background:var(--bg);touch-action:none;cursor:grab;margin-top:10px}
+#vwrap.full{position:fixed;inset:0;z-index:50;background:var(--bg);padding:env(safe-area-inset-top,0px) 12px env(safe-area-inset-bottom,0px);display:flex;flex-direction:column}
+#vwrap.full canvas{height:auto;flex:1;min-height:0;margin-top:8px}
+.vbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>3Dプリント 造形時間の計算</h1>
+<p class="lead">STLを層ごとに切り、機種の速度から造形時間を計算します。サイズ(X・Y・Z)を変えると結果も変わります。</p>
+
+<section class="panel">
+  <h2>1. 3Dプリンターを選ぶ</h2>
+  <div class="chips" id="pr" role="group" aria-label="プリンター"></div>
+  <p class="note" id="prNote"></p>
+  <details>
+    <summary>一覧にない機種を追加</summary>
+    <label for="cn">機種名</label><input id="cn" placeholder="例: Voron 2.4">
+    <div class="grid3">
+      <div><label for="cx">X (mm)</label><input id="cx" type="number" min="1" inputmode="decimal"></div>
+      <div><label for="cy">Y (mm)</label><input id="cy" type="number" min="1" inputmode="decimal"></div>
+      <div><label for="cz">Z (mm)</label><input id="cz" type="number" min="1" inputmode="decimal"></div>
+    </div>
+    <div style="margin-top:10px"><button class="btn alt" id="cadd">追加</button></div>
+  </details>
+  <p class="note">造形範囲と速度はメーカー公称値や標準的な設定をもとにした目安です。購入前に公式ページで確認してください。</p>
+</section>
+
+<section class="panel">
+  <h2>2. STLを読み込む</h2>
+  <label for="file">STLファイル(ダウンロード済みのもの)</label>
+  <input id="file" type="file" accept=".stl">
+  <p class="note" id="fileNote">ファイルは端末内でのみ処理され、送信されません。</p>
+</section>
+
+<section class="panel">
+  <h2>3. サイズを決めて時間を見る</h2>
+  <div class="grid3">
+    <div><label for="tx">X (mm)</label><input id="tx" type="number" min="0.1" step="any" inputmode="decimal" disabled></div>
+    <div><label for="ty">Y (mm)</label><input id="ty" type="number" min="0.1" step="any" inputmode="decimal" disabled></div>
+    <div><label for="tz">Z (mm)</label><input id="tz" type="number" min="0.1" step="any" inputmode="decimal" disabled></div>
+  </div>
+  <label class="chk"><input id="lock" type="checkbox" checked> 縦横比を保つ</label>
+  <label class="chk"><input id="thk" type="checkbox" checked> 薄いモデルは自動で厚くする</label>
+  <div class="gridp"><div><label for="mt">最低の厚み (mm)</label><input id="mt" type="number" value="1.2" min="0.4" max="5" step="0.1"></div></div>
+  <p class="note" id="thkNote"></p>
+  <p class="status" id="fit"></p>
+  <div class="big" id="big"></div>
+  <dl class="facts" id="facts"></dl>
+  <details>
+    <summary>スライスと速度の前提を変える</summary>
+    <div class="gridp">
+      <div><label for="lh">積層ピッチ (mm)</label><input id="lh" type="number" value="0.2" min="0.05" max="0.6" step="0.05"></div>
+      <div><label for="wl">壁の数</label><input id="wl" type="number" value="2" min="1" max="8"></div>
+      <div><label for="inf">充填率 (%)</label><input id="inf" type="number" value="15" min="0" max="100"></div>
+      <div><label for="tb">上下面の層数</label><input id="tb" type="number" value="4" min="0" max="20"></div>
+      <div><label for="spd">標準速度 (mm/秒)</label><input id="spd" type="number" value="100" min="10"></div>
+      <div><label for="acc">加速度 (mm/秒²)</label><input id="acc" type="number" value="2500" min="100"></div>
+      <div><label for="flw">最大吐出量 (mm³/秒)</label><input id="flw" type="number" value="12" min="1"></div>
+      <div><label for="pre">準備時間 (分)</label><input id="pre" type="number" value="5" min="0"></div>
+      <div><label for="mlt">最小層時間 (秒)</label><input id="mlt" type="number" value="5" min="0"></div>
+    </div>
+    <label class="chk"><input id="cal" type="checkbox" checked> 実測の記録で補正する</label>
+    <p class="note">速度・加速度・吐出量は選んだ機種の標準的な値です。実際の設定に合わせて直せます。サポート材、ブリム、ノズル径の違いは含みません。</p>
+  </details>
+</section>
+
+<section class="panel">
+  <h2>4. サポート材を付けて書き出す</h2>
+  <label class="chk"><input id="sup" type="checkbox" checked> サポート材を自動で付ける</label>
+  <label for="sprs">サポート材のタイプ</label>
+  <select id="sprs"><option value="easy">かんたん(剥がしやすい・少なめ)</option><option value="strong">しっかり(多め)</option><option value="custom">自分で設定</option></select>
+  <p class="note">支柱の先を細くし、造形物との間に隙間を空けるので、手で折るように外せます。</p>
+  <div class="gridp">
+    <div><label for="sa">張り出しの角度(度)</label><input id="sa" type="number" value="50" min="20" max="80"></div>
+    <div><label for="sw">支柱の太さ (mm)</label><input id="sw" type="number" value="3" min="1" max="8" step="0.5"></div>
+    <div><label for="sp">支柱の間隔 (mm)</label><input id="sp" type="number" value="6" min="2" max="12" step="0.5"></div>
+    <div><label for="sg">剥がす隙間 (mm)</label><input id="sg" type="number" value="0.25" min="0.1" max="0.6" step="0.05"></div>
+  </div>
+  <div id="vwrap">
+    <canvas id="cv" aria-label="造形物とサポート材のプレビュー"></canvas>
+    <div class="vbar"><button class="chip" id="vReset">斜め</button><button class="chip" id="vTop">真上</button><button class="chip" id="vFront">正面</button><button class="chip" id="vSide">真横</button><button class="chip" id="vFull">大きく表示</button></div>
+  </div>
+  <p class="note">ドラッグで回転、ホイールや2本指で拡大・縮小、Shiftを押しながらドラッグ(スマホは2本指)で移動できます。青緑が造形物、橙がサポート材、下の格子は10 mm前後の目安です。</p>
+  <dl class="facts" id="sfacts"></dl>
+  <div style="margin-top:12px"><button class="btn" id="dl" disabled>サポート付きSTLをダウンロード</button></div>
+  <p class="note" id="dlNote">保存の仕組みの都合で、STLはzipに包んで保存されます。展開してスライサーで開いてください。</p>
+</section>
+
+<section class="panel">
+  <h2>5. 分解して合体しやすくする</h2>
+  <p class="note" style="margin:0 0 8px">モデルを2つに切り、位置合わせ用のピンと穴を付けます。切り口が上下になる向きで書き出すので、そのまま造形できます。</p>
+  <div class="gridp">
+    <div><label for="sax">切る向き</label><select id="sax"><option value="auto">自動(一番長い向き)</option><option value="0">X</option><option value="1">Y</option><option value="2">Z</option></select></div>
+    <div><label for="spos">切る位置 (%)</label><input id="spos" type="number" value="50" min="10" max="90"></div>
+    <div><label for="sclr">ピンの隙間 (mm)</label><input id="sclr" type="number" value="0.2" min="0.1" max="0.5" step="0.05"></div>
+  </div>
+  <div style="margin-top:12px"><button class="btn" id="split" disabled>2つに分けて書き出す</button></div>
+  <p class="note" id="splitNote"></p>
+  <dl class="facts" id="splitFacts"></dl>
+</section>
+
+<section class="panel">
+  <h2>6. 実測と比べる(任意)</h2>
+  <div class="clock" id="clock">00:00:00</div>
+  <p class="sub" id="state"></p>
+  <div class="row">
+    <button class="btn" id="go">造形を開始</button>
+    <button class="btn alt" id="stop" disabled>完了して記録</button>
+  </div>
+</section>
+
+<section class="panel scroll">
+  <h2>記録</h2>
+  <div id="log"></div>
+</section>
+<div class="row"><button class="btn alt" id="csv">CSVをコピー</button><button class="btn alt" id="clear">記録を全削除</button></div>
+</main>
+
+<script>
+(function(){
+var KEY="ptime-v2";
+// [name, X, Y, Z, speed mm/s, accel mm/s2, max flow mm3/s]
+var BASE=[["Bambu Lab A1 mini",180,180,180,200,10000,12],["Bambu Lab A1",256,256,256,200,10000,21],["Bambu Lab P1S",256,256,256,250,20000,32],["Prusa MK4S",250,210,220,150,4000,15],["Prusa MINI+",180,180,180,100,1250,11],["Creality Ender-3 V3 SE",220,220,250,120,2500,12],["Creality K1",220,220,250,200,10000,32],["Creality K1 Max",300,300,300,200,10000,32],["Anycubic Kobra 2",220,220,250,150,5000,20],["Elegoo Neptune 4",225,225,265,200,5000,20]];
+var S={custom:[],sel:null,logs:[],run:null};
+try{var raw=localStorage.getItem(KEY);if(raw){var p0=JSON.parse(raw);if(p0&&p0.logs)S=p0}}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+var $=function(i){return document.getElementById(i)};
+var M=null,T=[0,0,0],SL=null,EST=null,timer=null,W=0.42,PIL=[],PW=1.5,AZ=0.8,DL=null,WM=null,WMok=false,THK=null;
+function all(){return BASE.concat(S.custom)}
+function pr(){var a=all();for(var i=0;i<a.length;i++)if(a[i][0]===S.sel)return a[i];return null}
+function esc(t){return String(t).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function fmt(ms){var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60);s=s%60;return [h,m,s].map(function(v){return String(v).padStart(2,"0")}).join(":")}
+function jp(sec){var m=Math.round(sec/60);if(m<1)return Math.round(sec)+"秒";var h=Math.floor(m/60);return (h?h+"時間":"")+(m%60)+"分"}
+function r1(v){return Math.round(v*10)/10}
+function num(id,d){var v=parseFloat($(id).value);return v>=0?v:d}
+
+function fillSpeeds(){var p=pr();if(p){$("spd").value=p[4];$("acc").value=p[5];$("flw").value=p[6]}}
+function drawPr(){
+ var b=$("pr");b.innerHTML="";
+ all().forEach(function(a){var c=document.createElement("button");c.className="chip";c.textContent=a[0];c.disabled=!!S.run;
+  c.setAttribute("aria-pressed",S.sel===a[0]?"true":"false");
+  c.onclick=function(){S.sel=a[0];fillSpeeds();save();render();showEst()};b.appendChild(c)});
+ var s=pr();$("prNote").textContent=s?"造形範囲: "+s[1]+" × "+s[2]+" × "+s[3]+" mm":"機種を選んでください。";
+}
+
+function parse(buf){
+ var dv=new DataView(buf),i,j;
+ if(buf.byteLength>=84){var n=dv.getUint32(80,true);
+  if(84+n*50===buf.byteLength){var out=new Float32Array(n*9);
+   for(i=0;i<n;i++){var o=84+i*50+12;for(j=0;j<9;j++)out[i*9+j]=dv.getFloat32(o+j*4,true)}
+   return out}}
+ var t=new TextDecoder().decode(buf),re=/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g,m,a=[];
+ while((m=re.exec(t)))a.push(+m[1],+m[2],+m[3]);
+ return Float32Array.from(a);
+}
+function model(name,v){
+ if(v.length<9||v.length%9)return null;
+ var mn=[1/0,1/0,1/0],mx=[-1/0,-1/0,-1/0],i,k;
+ for(i=0;i<v.length;i+=3)for(k=0;k<3;k++){var q=v[i+k];if(q<mn[k])mn[k]=q;if(q>mx[k])mx[k]=q}
+ var o=[mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]];
+ if(!(o[0]>0&&o[1]>0&&o[2]>0))return null;
+ return{name:name,v:v,mn:mn,o:o,tri:v.length/9};
+}
+$("file").onchange=function(){
+ var f=this.files[0];if(!f)return;
+ var r=new FileReader();
+ r.onload=function(){
+  var m=null;try{m=model(f.name,parse(r.result))}catch(e){}
+  if(!m){M=null;SL=null;EST=null;WM=null;WMok=false;$("fileNote").textContent="STLとして読み込めませんでした。ファイルを確認してください。"}
+  else{M=m;T=m.o.slice();SL=null;WM=null;WMok=false;$("fileNote").textContent=f.name+"(三角形 "+m.tri.toLocaleString()+" 枚)を読み込みました。"}
+  render();schedule()};
+ r.readAsArrayBuffer(f)};
+
+// Slice the scaled mesh into layers: area and perimeter per layer.
+function slice(){
+ var h=num("lh",0.2)||0.2,n=Math.max(1,Math.ceil(WM.dims[2]/h-1e-9));
+ var A=new Float64Array(n),P=new Float64Array(n);
+ var sx=1,sy=1,sz=1,v=WM.v,mn=[0,0,0];
+ var X=[0,0,0],Y=[0,0,0],Z=[0,0,0];
+ for(var t=0;t<v.length;t+=9){
+  for(var k=0;k<3;k++){X[k]=(v[t+k*3]-mn[0])*sx;Y[k]=(v[t+k*3+1]-mn[1])*sy;Z[k]=(v[t+k*3+2]-mn[2])*sz}
+  var zlo=Math.min(Z[0],Z[1],Z[2]),zhi=Math.max(Z[0],Z[1],Z[2]);
+  var i0=Math.max(0,Math.ceil(zlo/h-0.5)),i1=Math.min(n-1,Math.floor(zhi/h-0.5));
+  if(i0>i1)continue;
+  var ux=X[1]-X[0],uy=Y[1]-Y[0],uz=Z[1]-Z[0],wx=X[2]-X[0],wy=Y[2]-Y[0],wz=Z[2]-Z[0];
+  var nx=uy*wz-uz*wy,ny=uz*wx-ux*wz;
+  if(nx===0&&ny===0)continue;
+  for(var i=i0;i<=i1;i++){
+   var z=(i+0.5)*h,c=0,px=0,py=0,qx=0,qy=0;
+   for(var e=0;e<3;e++){var a=e,b=(e+1)%3;
+    if((Z[a]>=z)!==(Z[b]>=z)){var f=(z-Z[a])/(Z[b]-Z[a]),x=X[a]+(X[b]-X[a])*f,y=Y[a]+(Y[b]-Y[a])*f;
+     if(c===0){px=x;py=y}else{qx=x;qy=y}c++}}
+   if(c!==2)continue;
+   var dx=qx-px,dy=qy-py;
+   if(-dx*ny+dy*nx<0){var tx=px,ty=py;px=qx;py=qy;qx=tx;qy=ty;dx=-dx;dy=-dy}
+   A[i]+=(px*qy-qx*py)/2;P[i]+=Math.sqrt(dx*dx+dy*dy);
+  }
+ }
+ for(var j=0;j<n;j++)A[j]=Math.abs(A[j]);
+ return{A:A,P:P,h:h};
+}
+function schedule(){
+ if(!M)return;
+ SL=null;EST=null;WMok=false;updBtn();
+ $("big").textContent="計算中…";$("facts").innerHTML="";
+ clearTimeout(timer);
+ timer=setTimeout(function(){try{buildAll()}catch(e){SL=null;PIL=[];WMok=false;$("big").textContent="計算できませんでした。STLを確認してください。"}showEst()},250);
+}
+function segTime(L,Ls,v,a){
+ if(L<=0)return 0;Ls=Math.max(1,Math.min(Ls,L));
+ var per=Ls>=v*v/a?Ls/v+v/a:2*Math.sqrt(Ls/a);
+ return L/Ls*per;
+}
+function calibK(){
+ if(!$("cal")||!$("cal").checked)return null;
+ var r=[];S.logs.forEach(function(l){var b=l.raw||l.est;if(l.eq===S.sel&&b>0&&l.ms>0)r.push(l.ms/1000/b)});
+ if(!r.length)return null;r.sort(function(x,y){return x-y});
+ var m=r.length%2?r[r.length>>1]:(r[r.length/2-1]+r[r.length/2])/2;
+ return{k:Math.min(2,Math.max(0.5,m)),n:r.length};
+}
+function calc(){
+ var h=SL.h,A=SL.A,P=SL.P,n=A.length;
+ var walls=Math.max(1,Math.round(num("wl",2))),inf=Math.min(100,num("inf",15))/100,tb=Math.round(num("tb",4));
+ var v=num("spd",100)||100,a=num("acc",2000)||2000,fl=num("flw",12)||12,pre=num("pre",5),mlt=num("mlt",5),spc=num("sp",6)||6;
+ var vmax=fl/(h*W),cnt=new Int32Array(n),sl=PW*PW/W;
+ PIL.forEach(function(q){var l0=Math.max(0,Math.floor(q[2]/h)),l1=Math.min(n-1,Math.ceil(q[3]/h)-1);for(var l=l0;l<=l1;l++)cnt[l]++});
+ var tW=0,tF=0,tS=0,tU=0,tC=0,tO=pre*60,len=0;
+ for(var i=0;i<n;i++){
+  var Ai=A[i],Pi=P[i];if(Ai<=0&&Pi<=0&&!cnt[i])continue;
+  var base=i===0?Math.min(v,50):v,vo=Math.min(base*0.5,vmax),vi=Math.min(base*0.8,vmax),vs=Math.min(base*0.7,vmax),vf=Math.min(base,vmax);
+  var wallA=Math.min(Ai,Pi*walls*W),inner=Ai-wallA,up=Ai,dn=Ai;
+  for(var j=1;j<=tb;j++){up=Math.min(up,i+j<n?A[i+j]:0);dn=Math.min(dn,i-j>=0?A[i-j]:0)}
+  var solid=tb===0?0:Math.min(inner,Math.max(0,Ai-up)+Math.max(0,Ai-dn));
+  if(i===0)solid=inner;
+  var fa=inner-solid,lo=Pi,li=Pi*(walls-1),ls=solid/W,lf=fa*inf/W,sq=Math.sqrt(Ai);
+  var w1=segTime(lo,20,vo,a)+segTime(li,20,vi,a),s1=segTime(ls,Math.min(30,sq),vs,a),f1=segTime(lf,Math.min(40,sq),vf,a);
+  var u1=cnt[i]*(segTime(sl,PW,vs,a)+spc/(base*1.5)),pt=w1+s1+f1+u1;
+  len+=lo+li+ls+lf+cnt[i]*sl;
+  tW+=w1;tS+=s1;tF+=f1;tU+=u1;
+  if(pt<mlt)tC+=mlt-pt;
+  tO+=0.8+(0.8*sq+10)/Math.min(2*v,250);
+ }
+ var vol=len*h*W;
+ return{sec:tW+tF+tS+tU+tC+tO,sup:tU,wall:tW,inf:tF,solid:tS,cool:tC,over:tO,v:v,vf:Math.min(v,vmax),n:n,g:vol/1000*1.24,h:h};
+}
+function showEst(){
+ if(!M||!SL){return}
+ EST=calc();var e=EST,cb=calibK();e.raw=e.sec;if(cb){e.sec=e.raw*cb.k;e.cal=cb}
+ $("big").textContent="約 "+jp(e.sec);
+ $("facts").innerHTML="<dt>速度</dt><dd>"+Math.round(e.vf)+" mm/秒"+(e.vf<e.v?"(吐出量で制限)":"")+"</dd><dt>層数</dt><dd>"+e.n+" 層("+e.h+" mm)</dd><dt>材料</dt><dd>約 "+Math.round(e.g)+" g(PLA換算)</dd><dt>壁</dt><dd>"+jp(e.wall)+"</dd><dt>充填</dt><dd>"+jp(e.inf)+"</dd><dt>上下面</dt><dd>"+jp(e.solid)+"</dd>"+(e.cool>30?"<dt>冷却待ち</dt><dd>"+jp(e.cool)+"</dd>":"")+"<dt>準備・移動</dt><dd>"+jp(e.over)+"</dd>"+(PIL.length?"<dt>サポート</dt><dd>"+jp(e.sup)+"</dd>":"")+(THK?"<dt>厚み補正</dt><dd>"+r1(THK.t)+" → "+r1(THK.t+2*THK.d)+" mm</dd>":"")+(e.cal?"<dt>実測で補正</dt><dd>×"+(Math.round(e.cal.k*100)/100)+"(同機種 "+e.cal.n+" 件)</dd>":"");
+ $("thkNote").textContent=THK?"薄い部分(推定 "+r1(THK.t)+" mm)を最低 "+r1(THK.t+2*THK.d)+" mm まで厚くしました。全体は各方向に約 "+r1(2*THK.d)+" mm 大きくなります。":"";
+ $("sfacts").innerHTML=!$("sup").checked?"<dt>サポート</dt><dd>なし</dd>":(PIL.length?"<dt>支柱</dt><dd>"+PIL.length+" 本(太さ "+r1(PW)+" mm)</dd>":"<dt>サポート</dt><dd>必要な張り出しはありません</dd>");
+ updBtn();drawPrev();derived();
+}
+["wl","inf","tb","spd","acc","flw","pre","mlt"].forEach(function(id){$(id).oninput=showEst});$("cal").onchange=showEst;
+$("lh").oninput=schedule;
+["sa","sw","sp","sg"].forEach(function(id){$(id).oninput=function(){$("sprs").value="custom";schedule()}});
+$("sprs").onchange=function(){var m={easy:[50,3,6,0.25],strong:[40,3,4,0.2]}[this.value];if(m){$("sa").value=m[0];$("sw").value=m[1];$("sp").value=m[2];$("sg").value=m[3];schedule()}};$("sup").onchange=schedule;$("thk").onchange=schedule;$("mt").oninput=schedule;
+
+
+// Support pillars: cast a vertical ray per grid cell; where an overhanging face has empty space below, put a pillar with a peel-off gap.
+function clipRay(q,bot,top,gap){
+ if(!q)return[bot,top];
+ for(var it=0;it<4;it++){
+  var st=0,m=0;
+  while(m<q.length&&q[m][0]<=bot){st=q[m][1]>0?1:0;m++}
+  if(st){if(m<q.length&&q[m][1]===0&&q[m][0]+gap<top){bot=q[m][0]+gap;continue}return null}
+  if(m<q.length&&q[m][0]<top){if(q[m][1]>0)top=q[m][0]-gap;else return null}
+  return[bot,top];
+ }
+ return null;
+}
+function supports(){
+ var p=num("sp",5)||5,gap=num("sg",0.2),cth=Math.cos(num("sa",45)*Math.PI/180);
+ PW=Math.min(Math.max(0.8,num("sw",3)),p*0.9);
+ var hw=PW/2+0.3,nx=Math.max(1,Math.ceil(WM.dims[0]/p)),ny=Math.max(1,Math.ceil(WM.dims[1]/p)),cells=new Array(nx*ny*5);
+ var DX=[0,-hw,hw,-hw,hw],DY=[0,-hw,-hw,hw,hw];
+ var sx=1,sy=1,sz=1,v=WM.v,mn=[0,0,0],jx=0.00137,jy=0.00291;
+ for(var t=0;t<v.length;t+=9){
+  var x0=(v[t]-mn[0])*sx,y0=(v[t+1]-mn[1])*sy,z0=(v[t+2]-mn[2])*sz,x1=(v[t+3]-mn[0])*sx,y1=(v[t+4]-mn[1])*sy,z1=(v[t+5]-mn[2])*sz,x2=(v[t+6]-mn[0])*sx,y2=(v[t+7]-mn[1])*sy,z2=(v[t+8]-mn[2])*sz;
+  var ux=x1-x0,uy=y1-y0,uz=z1-z0,wx=x2-x0,wy=y2-y0,wz=z2-z0;
+  var Nx=uy*wz-uz*wy,Ny=uz*wx-ux*wz,Nz=ux*wy-uy*wx;
+  if(Math.abs(Nz)<1e-12)continue;
+  var nl=Math.sqrt(Nx*Nx+Ny*Ny+Nz*Nz),flag=Nz>0?0:(-Nz/nl>cth?2:1);
+  var i0=Math.max(0,Math.ceil((Math.min(x0,x1,x2)-hw-jx)/p-0.5)),i1=Math.min(nx-1,Math.floor((Math.max(x0,x1,x2)+hw-jx)/p-0.5));
+  var j0=Math.max(0,Math.ceil((Math.min(y0,y1,y2)-hw-jy)/p-0.5)),j1=Math.min(ny-1,Math.floor((Math.max(y0,y1,y2)+hw-jy)/p-0.5));
+  for(var i=i0;i<=i1;i++)for(var j=j0;j<=j1;j++)for(var r=0;r<5;r++){
+   var px=(i+0.5)*p+jx+DX[r],py=(j+0.5)*p+jy+DY[r];
+   var d1=(x1-x0)*(py-y0)-(y1-y0)*(px-x0),d2=(x2-x1)*(py-y1)-(y2-y1)*(px-x1),d3=(x0-x2)*(py-y2)-(y0-y2)*(px-x2);
+   if((d1>=0&&d2>=0&&d3>=0)||(d1<=0&&d2<=0&&d3<=0)){var z=z0-(Nx*(px-x0)+Ny*(py-y0))/Nz,ix=(i*ny+j)*5+r;(cells[ix]||(cells[ix]=[])).push([z,flag])}
+  }
+ }
+ var out=[];
+ for(var ci=0;ci<nx*ny;ci++){var c=cells[ci*5];if(!c)continue;
+  for(var r2=0;r2<5;r2++)if(cells[ci*5+r2])cells[ci*5+r2].sort(function(a,b){return a[0]-b[0]});
+  for(var k=0;k<c.length;k++)if(c[k][1]===2){
+   var bot=(k>0?c[k-1][0]+gap:0),top=c[k][0]-gap,ok=true;
+   for(var r3=1;r3<5&&ok;r3++){var cl=clipRay(cells[ci*5+r3],bot,top,gap);if(cl){bot=cl[0];top=cl[1]}else ok=false}
+   if(ok&&top-bot>=0.4)out.push([(Math.floor(ci/ny)+0.5)*p+jx,(ci%ny+0.5)*p+jy,bot,top])}}
+ return out;
+}
+var VW={az:0.8,el:0.9,z:1,px:0,py:0};
+function clampv(v,a,b){return Math.max(a,Math.min(b,v))}
+function drawPrev(fast){
+ var cv=$("cv");if(!cv||!cv.getContext)return;
+ var w=cv.clientWidth||600,h=cv.clientHeight||420,dpr=Math.min(2,window.devicePixelRatio||1);
+ cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+ var g=cv.getContext("2d");if(!g||!M||!WM)return;
+ g.setTransform(dpr,0,0,dpr,0,0);
+ var D=WM.dims,cs=getComputedStyle(document.documentElement),acc=(cs.getPropertyValue("--accent")||"#0f5c63").trim(),hot=(cs.getPropertyValue("--hot")||"#c27800").trim(),ln=(cs.getPropertyValue("--line")||"#999").trim(),ink=(cs.getPropertyValue("--ink")||"#222").trim();
+ var ca=Math.cos(VW.az),sa=Math.sin(VW.az),ce=Math.cos(VW.el),se=Math.sin(VW.el),cx=D[0]/2,cy=D[1]/2,cz=D[2]/2;
+ var diag=Math.sqrt(D[0]*D[0]+D[1]*D[1]+D[2]*D[2]),sc=Math.min(w,h)/(diag*1.15)*VW.z;
+ function pj(x,y,z){x-=cx;y-=cy;z-=cz;var rx=x*ca-y*sa,ry=x*sa+y*ca;return[w/2+VW.px+rx*sc,h/2+VW.py-(z*ce+ry*se)*sc,ry*ce-z*se]}
+ var m=Math.max(10,Math.max(D[0],D[1])*0.15),stp=Math.max(5,Math.round(Math.max(D[0],D[1])/6/5)*5),i,k,q;
+ g.strokeStyle=ln;g.lineWidth=1;g.globalAlpha=0.7;g.beginPath();
+ for(var gx=Math.ceil(-m/stp)*stp;gx<=D[0]+m;gx+=stp){q=pj(gx,-m,0);g.moveTo(q[0],q[1]);q=pj(gx,D[1]+m,0);g.lineTo(q[0],q[1])}
+ for(var gy=Math.ceil(-m/stp)*stp;gy<=D[1]+m;gy+=stp){q=pj(-m,gy,0);g.moveTo(q[0],q[1]);q=pj(D[0]+m,gy,0);g.lineTo(q[0],q[1])}
+ g.stroke();g.globalAlpha=1;
+ var v=WM.v,st=Math.max(1,Math.ceil(WM.tri/(fast?3500:14000))),L=[];
+ for(i=0;i<WM.tri;i+=st){var b=i*9,P=[];
+  for(k=0;k<3;k++)P.push(pj(v[b+k*3],v[b+k*3+1],v[b+k*3+2]));
+  var ux=v[b+3]-v[b],uy=v[b+4]-v[b+1],uz=v[b+5]-v[b+2],wx=v[b+6]-v[b],wy=v[b+7]-v[b+1],wz=v[b+8]-v[b+2];
+  var nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx,nl=Math.sqrt(nx*nx+ny*ny+nz*nz)||1;
+  var n2x=(nx*ca-ny*sa)/nl,n2y=(nx*sa+ny*ca)/nl,n2z=nz/nl;
+  L.push([(P[0][2]+P[1][2]+P[2][2])/3,P,0.4+0.6*Math.abs(n2x*-0.4+n2y*-0.5+n2z*0.77)])}
+ L.sort(function(a,b){return b[0]-a[0]});
+ g.fillStyle=acc;g.strokeStyle=acc;g.lineWidth=0.6;
+ L.forEach(function(t){g.globalAlpha=Math.min(1,t[2]);g.beginPath();g.moveTo(t[1][0][0],t[1][0][1]);g.lineTo(t[1][1][0],t[1][1][1]);g.lineTo(t[1][2][0],t[1][2][1]);g.closePath();g.fill();g.stroke()});
+ g.globalAlpha=0.75;g.strokeStyle=hot;g.lineWidth=Math.max(1.2,PW*sc*0.8);g.lineCap="butt";
+ var ps=Math.max(1,Math.ceil(PIL.length/(fast?600:2500)));
+ for(i=0;i<PIL.length;i+=ps){var pl=PIL[i],a=pj(pl[0],pl[1],pl[2]),c2=pj(pl[0],pl[1],pl[3]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(c2[0],c2[1]);g.stroke()}
+ g.globalAlpha=1;g.fillStyle=ink;g.font="13px sans-serif";
+ g.fillText("X "+r1(D[0])+" × Y "+r1(D[1])+" × Z "+r1(D[2])+" mm",10,h-10);
+}
+(function(){var cv=$("cv"),wrap=$("vwrap"),ps={},last=null;if(!cv)return;
+ function snap(){var a=Object.keys(ps).map(function(k){return ps[k]});
+  if(a.length>=2){var dx=a[0].x-a[1].x,dy=a[0].y-a[1].y;return{n:2,d:Math.sqrt(dx*dx+dy*dy)||1,cx:(a[0].x+a[1].x)/2,cy:(a[0].y+a[1].y)/2}}
+  return a.length?{n:1,cx:a[0].x,cy:a[0].y}:null}
+ cv.onpointerdown=function(e){ps[e.pointerId]={x:e.clientX,y:e.clientY};try{cv.setPointerCapture(e.pointerId)}catch(x){}last=snap()};
+ cv.onpointermove=function(e){if(!ps[e.pointerId])return;ps[e.pointerId]={x:e.clientX,y:e.clientY};var c=snap();if(!c||!last)return;
+  if(c.n===2&&last.n===2){VW.z=clampv(VW.z*c.d/last.d,0.3,10);VW.px+=c.cx-last.cx;VW.py+=c.cy-last.cy}
+  else if(c.n===1&&last.n===1){var dx=c.cx-last.cx,dy=c.cy-last.cy;
+   if(e.shiftKey||e.buttons===2||e.buttons===4){VW.px+=dx;VW.py+=dy}else{VW.az+=dx*0.01;VW.el=clampv(VW.el+dy*0.01,-0.3,1.55)}}
+  last=c;drawPrev(true)};
+ function end(e){delete ps[e.pointerId];last=snap();drawPrev()}
+ cv.onpointerup=cv.onpointercancel=end;
+ cv.onwheel=function(e){e.preventDefault();VW.z=clampv(VW.z*Math.exp(-e.deltaY*0.0015),0.3,10);drawPrev()};
+ cv.oncontextmenu=function(e){e.preventDefault()};
+ function view(a,e,reset){VW.az=a;VW.el=e;if(reset){VW.z=1;VW.px=0;VW.py=0}drawPrev()}
+ $("vReset").onclick=function(){view(0.8,0.9,true)};$("vTop").onclick=function(){view(0,1.55,true)};
+ $("vFront").onclick=function(){view(0,0.05,true)};$("vSide").onclick=function(){view(1.5708,0.05,true)};
+ function full(on){wrap.className=on?"full":"";$("vFull").textContent=on?"閉じる":"大きく表示";setTimeout(function(){drawPrev()},0)}
+ $("vFull").onclick=function(){full(wrap.className!=="full")};
+ if(document.addEventListener)document.addEventListener("keydown",function(e){if(e.key==="Escape"&&wrap.className==="full")full(false)});
+ if(window.addEventListener)window.addEventListener("resize",function(){drawPrev()});
+})();
+// Binary STL (model + pillars) in build-plate coordinates, then a store-only zip.
+function tipH(q){var H=q[3]-q[2];return H>=1?Math.min(2,H*0.5):0}
+function buildStl(){
+ var n=WM.tri+PIL.reduce(function(t,q){return t+(tipH(q)?20:12)},0),buf=new ArrayBuffer(84+50*n),dv=new DataView(buf),o=84;dv.setUint32(80,n,true);
+ function tri(a,b,c){
+  var ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],wx=c[0]-a[0],wy=c[1]-a[1],wz=c[2]-a[2];
+  var nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx,l=Math.sqrt(nx*nx+ny*ny+nz*nz)||1;
+  dv.setFloat32(o,nx/l,true);dv.setFloat32(o+4,ny/l,true);dv.setFloat32(o+8,nz/l,true);o+=12;
+  [a,b,c].forEach(function(q){dv.setFloat32(o,q[0],true);dv.setFloat32(o+4,q[1],true);dv.setFloat32(o+8,q[2],true);o+=12});o+=2}
+ function quad(a,b,c,d,ox,oy,oz){
+  var ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],wx=c[0]-a[0],wy=c[1]-a[1],wz=c[2]-a[2];
+  if((uy*wz-uz*wy)*ox+(uz*wx-ux*wz)*oy+(ux*wy-uy*wx)*oz<0){var t=b;b=d;d=t}
+  tri(a,b,c);tri(a,c,d)}
+ var sx=1,sy=1,sz=1,v=WM.v,mn=[0,0,0],i,k;
+ for(i=0;i<WM.tri;i++){var b=i*9,P=[];for(k=0;k<3;k++)P.push([(v[b+k*3]-mn[0])*sx,(v[b+k*3+1]-mn[1])*sy,(v[b+k*3+2]-mn[2])*sz]);tri(P[0],P[1],P[2])}
+ var hw=PW/2;
+ PIL.forEach(function(q){
+  var th=tipH(q),tw=th?Math.max(0.5,PW*0.225):hw,zm=q[3]-th;
+  function R(hh,z,sx,sy){return[q[0]+sx*hh,q[1]+sy*hh,z]}
+  var lv=th?[[q[2],hw],[zm,hw],[q[3],tw]]:[[q[2],hw],[q[3],hw]],b0=lv[0],t0=lv[lv.length-1];
+  quad(R(b0[1],b0[0],-1,-1),R(b0[1],b0[0],-1,1),R(b0[1],b0[0],1,1),R(b0[1],b0[0],1,-1),0,0,-1);
+  quad(R(t0[1],t0[0],-1,-1),R(t0[1],t0[0],1,-1),R(t0[1],t0[0],1,1),R(t0[1],t0[0],-1,1),0,0,1);
+  for(var li=0;li<lv.length-1;li++){var l0=lv[li],l1=lv[li+1];
+   [[-1,-1,1,-1,0,-1],[1,-1,1,1,1,0],[1,1,-1,1,0,1],[-1,1,-1,-1,-1,0]].forEach(function(f){
+    quad(R(l0[1],l0[0],f[0],f[1]),R(l0[1],l0[0],f[2],f[3]),R(l1[1],l1[0],f[2],f[3]),R(l1[1],l1[0],f[0],f[1]),f[4],f[5],0.0001)})}
+ });
+ return new Uint8Array(buf);
+}
+function crc32(u){var c,n,k,t=new Uint32Array(256),r=0xFFFFFFFF;
+ for(n=0;n<256;n++){c=n;for(k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}
+ for(n=0;n<u.length;n++)r=t[(r^u[n])&255]^(r>>>8);return(r^0xFFFFFFFF)>>>0}
+function zip(files){
+ var enc=new TextEncoder(),E=files.map(function(f){return{nb:enc.encode(f[0]),d:f[1],crc:crc32(f[1])}}),size=22;
+ E.forEach(function(e){size+=30+e.nb.length+e.d.length+46+e.nb.length});
+ var out=new Uint8Array(size),dv=new DataView(out.buffer),p=0;
+ function w16(x){dv.setUint16(p,x,true);p+=2}function w32(x){dv.setUint32(p,x,true);p+=4}
+ E.forEach(function(e){e.off=p;w32(0x04034b50);w16(20);w16(0x0800);w16(0);w16(0);w16(0x21);w32(e.crc);w32(e.d.length);w32(e.d.length);w16(e.nb.length);w16(0);out.set(e.nb,p);p+=e.nb.length;out.set(e.d,p);p+=e.d.length});
+ var cd=p;
+ E.forEach(function(e){w32(0x02014b50);w16(20);w16(20);w16(0x0800);w16(0);w16(0);w16(0x21);w32(e.crc);w32(e.d.length);w32(e.d.length);w16(e.nb.length);w16(0);w16(0);w16(0);w16(0);w32(0);w32(e.off);out.set(e.nb,p);p+=e.nb.length});
+ var cs=p-cd;w32(0x06054b50);w16(0);w16(0);w16(E.length);w16(E.length);w32(cs);w32(cd);w16(0);
+ return out;
+}
+$("dl").onclick=function(){
+ if(!M||!DL)return;
+ var base=M.name.replace(/\.stl$/i,"").replace(/[^\w\-]+/g,"_")||"model",z=zip([[base+"_supported.stl",buildStl()]]);
+ $("dlNote").textContent="保存の確認を待っています…";
+ DL.save({filename:base+"_supported.zip",data:z.buffer}).then(function(){$("dlNote").textContent="保存しました。zipを展開すると中にSTLがあります。"},
+  function(e){$("dlNote").textContent=e&&e.code==="declined"?"保存をキャンセルしました。":"保存できませんでした("+(e&&e.code||"不明")+")。"})};
+
+// ---- Thin model: estimate wall thickness and inflate the mesh along vertex normals ----
+function scaledMesh(){
+ var sx=T[0]/M.o[0],sy=T[1]/M.o[1],sz=T[2]/M.o[2],v=M.v,mn=M.mn,o=new Float32Array(v.length);
+ for(var i=0;i<v.length;i+=3){o[i]=(v[i]-mn[0])*sx;o[i+1]=(v[i+1]-mn[1])*sy;o[i+2]=(v[i+2]-mn[2])*sz}
+ return{v:o,dims:T.slice(),tri:M.tri};
+}
+function thickEst(sl){
+ var a=[];for(var i=0;i<sl.A.length;i++)if(sl.P[i]>0)a.push(2*sl.A[i]/sl.P[i]);
+ if(!a.length)return 1e9;a.sort(function(x,y){return x-y});
+ return Math.min(a[a.length>>1],WM.dims[2]);
+}
+function inflate(W,d){
+ var v=W.v,nT=W.tri;if(nT>300000)return null;
+ var map=new Map(),id=new Int32Array(nT*3),P=[],i,k;
+ for(i=0;i<nT*3;i++){var key=Math.round(v[i*3]*1e3)+","+Math.round(v[i*3+1]*1e3)+","+Math.round(v[i*3+2]*1e3),g=map.get(key);
+  if(g===undefined){g=P.length/3;map.set(key,g);P.push(v[i*3],v[i*3+1],v[i*3+2])}id[i]=g}
+ var nv=P.length/3,N=new Float64Array(nv*3),vol=0;
+ for(i=0;i<nT;i++){var a=id[i*3]*3,b=id[i*3+1]*3,c=id[i*3+2]*3;
+  var ux=P[b]-P[a],uy=P[b+1]-P[a+1],uz=P[b+2]-P[a+2],wx=P[c]-P[a],wy=P[c+1]-P[a+1],wz=P[c+2]-P[a+2];
+  var nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;
+  N[a]+=nx;N[a+1]+=ny;N[a+2]+=nz;N[b]+=nx;N[b+1]+=ny;N[b+2]+=nz;N[c]+=nx;N[c+1]+=ny;N[c+2]+=nz;
+  vol+=(P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]))/6}
+ if(vol<0)d=-d;
+ for(i=0;i<nv;i++){var l=Math.sqrt(N[i*3]*N[i*3]+N[i*3+1]*N[i*3+1]+N[i*3+2]*N[i*3+2])||1;N[i*3]/=l;N[i*3+1]/=l;N[i*3+2]/=l}
+ var md=new Float64Array(nv).fill(1);
+ for(i=0;i<nT;i++){var A0=id[i*3],B0=id[i*3+1],C0=id[i*3+2];
+  var ax=P[B0*3]-P[A0*3],ay=P[B0*3+1]-P[A0*3+1],az=P[B0*3+2]-P[A0*3+2],bx=P[C0*3]-P[A0*3],by=P[C0*3+1]-P[A0*3+1],bz=P[C0*3+2]-P[A0*3+2];
+  var fx=ay*bz-az*by,fy=az*bx-ax*bz,fz=ax*by-ay*bx,fl=Math.sqrt(fx*fx+fy*fy+fz*fz);if(!fl)continue;fx/=fl;fy/=fl;fz/=fl;
+  [A0,B0,C0].forEach(function(q){var dt=N[q*3]*fx+N[q*3+1]*fy+N[q*3+2]*fz;if(dt<md[q])md[q]=dt})}
+ var Q=new Float32Array(nT*9),mn=[1/0,1/0,1/0],mx=[-1/0,-1/0,-1/0];
+ for(i=0;i<nT*3;i++){var q=id[i],s=d/Math.max(md[q],0.4);for(k=0;k<3;k++){var x=P[q*3+k]+N[q*3+k]*s;Q[i*3+k]=x;if(x<mn[k])mn[k]=x;if(x>mx[k])mx[k]=x}}
+ for(i=0;i<nT*3;i++)for(k=0;k<3;k++)Q[i*3+k]-=mn[k];
+ return{v:Q,dims:[mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]],tri:nT};
+}
+function buildAll(){
+ WM=scaledMesh();THK=null;var sl=slice();
+ if($("thk").checked){var t=thickEst(sl),mt=num("mt",1.2);
+  if(t<mt){var d=Math.min((mt-t)/2,mt),w2=inflate(WM,d);if(w2){THK={t:t,d:d};WM=w2;sl=slice()}}}
+ SL=sl;WMok=true;PIL=$("sup").checked?supports():[];
+}
+
+// ---- Split into two parts (cut plane + cap + alignment pins/sockets) ----
+function remap(v,ax){var o=new Float64Array(v.length);
+ for(var i=0;i<v.length;i+=3){var x=v[i],y=v[i+1],z=v[i+2];
+  if(ax===0){o[i]=y;o[i+1]=z;o[i+2]=x}else if(ax===1){o[i]=z;o[i+1]=x;o[i+2]=y}else{o[i]=x;o[i+1]=y;o[i+2]=z}}
+ return o}
+function ipt(a,b,c){
+ if(a[0]>b[0]||(a[0]===b[0]&&(a[1]>b[1]||(a[1]===b[1]&&a[2]>b[2])))){var t=a;a=b;b=t}
+ var f=(c-a[2])/(b[2]-a[2]);return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,c]}
+function pT(arr,a,b,c){arr.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2])}
+function cutMesh(v,c){
+ var lo=[],hi=[],segs=[],n=v.length/9;
+ for(var t=0;t<n;t++){var b=t*9,P=[[v[b],v[b+1],v[b+2]],[v[b+3],v[b+4],v[b+5]],[v[b+6],v[b+7],v[b+8]]];
+  var s=[P[0][2]>=c?1:0,P[1][2]>=c?1:0,P[2][2]>=c?1:0],sum=s[0]+s[1]+s[2];
+  if(sum===3){pT(hi,P[0],P[1],P[2]);continue}
+  if(sum===0){pT(lo,P[0],P[1],P[2]);continue}
+  var a=sum===1?(s[0]?0:s[1]?1:2):(!s[0]?0:!s[1]?1:2),A=P[a],B=P[(a+1)%3],C=P[(a+2)%3],pab=ipt(A,B,c),pac=ipt(A,C,c);
+  if(sum===1){pT(hi,A,pab,pac);pT(lo,pab,B,C);pT(lo,pab,C,pac);segs.push([pac,pab])}
+  else{pT(lo,A,pab,pac);pT(hi,pab,B,C);pT(hi,pab,C,pac);segs.push([pab,pac])}}
+ return{lo:lo,hi:hi,segs:segs};
+}
+function loopsFrom(segs){
+ var key=function(p){return Math.round(p[0]*1e4)+","+Math.round(p[1]*1e4)},m=new Map(),used=new Uint8Array(segs.length),i;
+ segs.forEach(function(s,i){var k=key(s[0]);if(k===key(s[1])){used[i]=1;return}var l=m.get(k);if(l)l.push(i);else m.set(k,[i])});
+ var loops=[];
+ for(i=0;i<segs.length;i++){if(used[i])continue;
+  var ring=[],cur=i,start=key(segs[i][0]),guard=0;
+  while(true){used[cur]=1;ring.push([segs[cur][0][0],segs[cur][0][1]]);var ek=key(segs[cur][1]);if(ek===start)break;
+   var l=m.get(ek),nx=-1;if(l){while(l.length){var j=l.pop();if(!used[j]){nx=j;break}}}
+   if(nx<0)return null;cur=nx;if(++guard>segs.length)return null}
+  loops.push(ring)}
+ return loops;
+}
+function area2(r){var s=0;for(var i=0,j=r.length-1;i<r.length;j=i++)s+=r[j][0]*r[i][1]-r[i][0]*r[j][1];return s/2}
+function pip(p,r){var c=false;for(var i=0,j=r.length-1;i<r.length;j=i++){var a=r[i],b=r[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+function inside(p,rs){var c=false;rs.forEach(function(r){if(pip(p,r))c=!c});return c}
+function dseg(p,a,b){var dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l)):0,x=a[0]+t*dx-p[0],y=a[1]+t*dy-p[1];return Math.sqrt(x*x+y*y)}
+function clearOf(p,rs){var m=1e9;rs.forEach(function(r){for(var i=0,j=r.length-1;i<r.length;j=i++){var d=dseg(p,r[i],r[j]);if(d<m)m=d}});return m}
+function circ(cx,cy,r){var o=[];for(var k=0;k<20;k++){var a=2*Math.PI*k/20;o.push([cx+r*Math.cos(a),cy+r*Math.sin(a)])}return o}
+function orient(a,b,c){return(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])}
+function same(a,b){return a[0]===b[0]&&a[1]===b[1]}
+function segX(a,b,c,d){
+ if(same(a,c)||same(a,d)||same(b,c)||same(b,d))return false;
+ var d1=orient(c,d,a),d2=orient(c,d,b),d3=orient(a,b,c),d4=orient(a,b,d);
+ return((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0));
+}
+function inTri(p,a,b,c){
+ var d1=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]),d2=(c[0]-b[0])*(p[1]-b[1])-(c[1]-b[1])*(p[0]-b[0]),d3=(a[0]-c[0])*(p[1]-c[1])-(a[1]-c[1])*(p[0]-c[0]);
+ return d1>1e-12&&d2>1e-12&&d3>1e-12}
+function ear(P){
+ var idx=[],out=[],n=P.length,s=0,guard=0,i;for(i=0;i<n;i++)idx.push(i);
+ while(idx.length>3&&guard++<n*4+100){
+  var m=idx.length,done=false;
+  for(var t=0;t<m;t++){var k=(s+t)%m,ia=idx[(k+m-1)%m],ib=idx[k],ic=idx[(k+1)%m],a=P[ia],b=P[ib],c=P[ic];
+   if(orient(a,b,c)<=1e-9)continue;
+   var ok=true;
+   for(var q=0;q<m;q++){var id=idx[q];if(id===ia||id===ib||id===ic)continue;var p=P[id];
+    if(same(p,a)||same(p,b)||same(p,c))continue;
+    if(inTri(p,a,b,c)){ok=false;break}}
+   if(ok){out.push([a,b,c]);idx.splice(k,1);s=Math.max(0,k-1);done=true;break}}
+  if(!done){var rm=-1;
+   for(var k2=0;k2<m;k2++){if(Math.abs(orient(P[idx[(k2+m-1)%m]],P[idx[k2]],P[idx[(k2+1)%m]]))<=1e-9){rm=k2;break}}
+   if(rm<0)return null;out.push([P[idx[(rm+idx.length-1)%idx.length]],P[idx[rm]],P[idx[(rm+1)%idx.length]]]);idx.splice(rm,1);s=0}}
+ if(idx.length>3)return null;
+ if(idx.length===3&&orient(P[idx[0]],P[idx[1]],P[idx[2]])>=-1e-9)out.push([P[idx[0]],P[idx[1]],P[idx[2]]]);
+ return out;
+}
+function triangulate(outer,holes){
+ var ring=outer.slice(),hs=holes.map(function(h){return h.slice()});
+ function mx(h){var m=-1e9;h.forEach(function(p){if(p[0]>m)m=p[0]});return m}
+ hs.sort(function(a,b){return mx(b)-mx(a)});
+ function clearSeg(p,q,rs){for(var r=0;r<rs.length;r++){var R=rs[r];for(var i=0,j=R.length-1;i<R.length;j=i++)if(segX(p,q,R[i],R[j]))return false}return true}
+ for(var hi=0;hi<hs.length;hi++){
+  var h=hs[hi],others=hs.slice(hi),found=false;
+  for(var pass=0;pass<2&&!found;pass++){
+   var sh=pass?1:Math.max(1,Math.floor(h.length/24)),sr=pass?1:Math.max(1,Math.floor(ring.length/400)),cand=[];
+   for(var a=0;a<h.length;a+=sh)for(var b=0;b<ring.length;b+=sr){var dx=h[a][0]-ring[b][0],dy=h[a][1]-ring[b][1];cand.push([dx*dx+dy*dy,a,b])}
+   cand.sort(function(x,y){return x[0]-y[0]});
+   var lim=Math.min(cand.length,pass?3000:400);
+   for(var c=0;c<lim&&!found;c++){var ha=cand[c][1],rb=cand[c][2];
+    if(clearSeg(h[ha],ring[rb],[ring].concat(others))){
+     var mid=[];for(var u=0;u<=h.length;u++)mid.push(h[(ha+u)%h.length]);
+     ring=ring.slice(0,rb+1).concat(mid,[ring[rb]],ring.slice(rb+1));found=true}}}
+  if(!found)return null}
+ return ear(ring);
+}
+function capTris(outers,holes){
+ var groups=outers.map(function(){return[]});
+ for(var i=0;i<holes.length;i++){var best=-1,ba=1e18;
+  outers.forEach(function(o,k){if(pip(holes[i][0],o)){var a=area2(o);if(a<ba){ba=a;best=k}}});
+  if(best>=0)groups[best].push(holes[i])}
+ var out=[];
+ for(var k=0;k<outers.length;k++){var t=triangulate(outers[k],groups[k]);if(!t)return null;for(var j=0;j<t.length;j++)out.push(t[j])}
+ return out;
+}
+function pickPins(rings,clr){
+ var x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+ rings.forEach(function(r){r.forEach(function(p){if(p[0]<x0)x0=p[0];if(p[0]>x1)x1=p[0];if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1]})});
+ var step=Math.max(1.5,Math.sqrt((x1-x0)*(y1-y0)/5000)),cand=[],cmax=0;
+ for(var x=x0+step/2;x<x1;x+=step)for(var y=y0+step/2;y<y1;y+=step){var p=[x,y];if(!inside(p,rings))continue;var cl=clearOf(p,rings);cand.push([x,y,cl]);if(cl>cmax)cmax=cl}
+ var r=Math.min(2.5,cmax-1.4-clr);if(!(r>=1))return{pins:[],r:0};
+ var need=r+clr+1.2,ok=cand.filter(function(c){return c[2]>=need}),pins=[];
+ if(!ok.length)return{pins:[],r:0};
+ ok.sort(function(a,b){return b[2]-a[2]});pins.push(ok[0]);
+ while(pins.length<4){var best=null,bd=0;
+  ok.forEach(function(c){var d=1e9;pins.forEach(function(q){var e=Math.hypot(c[0]-q[0],c[1]-q[1]);if(e<d)d=e});if(d>bd){bd=d;best=c}});
+  if(!best||bd<Math.max(10,4*r))break;pins.push(best)}
+ return{pins:pins,r:r};
+}
+function addCyl(arr,cx,cy,r,z0,z1,inward){
+ var P=circ(cx,cy,r),N=P.length;
+ for(var k=0;k<N;k++){var a=P[k],b=P[(k+1)%N],A0=[a[0],a[1],z0],B0=[b[0],b[1],z0],B1=[b[0],b[1],z1],A1=[a[0],a[1],z1],C1=[cx,cy,z1];
+  if(!inward){pT(arr,A0,B0,B1);pT(arr,A0,B1,A1);pT(arr,C1,A1,B1)}
+  else{pT(arr,A0,B1,B0);pT(arr,A0,A1,B1);pT(arr,C1,B1,A1)}}
+}
+function stlOf(arr,zshift){
+ var n=arr.length/9,mn=[1/0,1/0,1/0],mx=[-1/0,-1/0,-1/0],i,k;
+ for(i=0;i<arr.length;i+=3)for(k=0;k<3;k++){var x=arr[i+k];if(x<mn[k])mn[k]=x;if(x>mx[k])mx[k]=x}
+ var buf=new ArrayBuffer(84+50*n),dv=new DataView(buf);dv.setUint32(80,n,true);
+ for(i=0;i<n;i++){var o=84+i*50,b=i*9,V=[];
+  for(k=0;k<3;k++)V.push([arr[b+k*3]-mn[0],arr[b+k*3+1]-mn[1],arr[b+k*3+2]-mn[2]]);
+  var ux=V[1][0]-V[0][0],uy=V[1][1]-V[0][1],uz=V[1][2]-V[0][2],wx=V[2][0]-V[0][0],wy=V[2][1]-V[0][1],wz=V[2][2]-V[0][2];
+  var nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx,l=Math.sqrt(nx*nx+ny*ny+nz*nz)||1;
+  dv.setFloat32(o,nx/l,true);dv.setFloat32(o+4,ny/l,true);dv.setFloat32(o+8,nz/l,true);
+  for(k=0;k<3;k++){dv.setFloat32(o+12+k*12,V[k][0],true);dv.setFloat32(o+16+k*12,V[k][1],true);dv.setFloat32(o+20+k*12,V[k][2],true)}}
+ return{bytes:new Uint8Array(buf),dims:[mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]]};
+}
+function splitModel(){
+ var dims=WM.dims,sel=$("sax").value,ax=sel==="auto"?(dims[0]>=dims[1]&&dims[0]>=dims[2]?0:(dims[1]>=dims[2]?1:2)):+sel;
+ var v=remap(WM.v,ax),dm=ax===0?[dims[1],dims[2],dims[0]]:ax===1?[dims[2],dims[0],dims[1]]:dims.slice();
+ var pct=Math.min(90,Math.max(10,num("spos",50))),c=dm[2]*pct/100,clr=num("sclr",0.2)||0.2;
+ var cm=cutMesh(v,c);
+ if(!cm.segs.length)return{err:"切断面にモデルがありません。位置を変えてください。"};
+ var lp=loopsFrom(cm.segs);if(!lp)return{err:"切断面を閉じられませんでした。STLに穴や重なりがある可能性があります。"};
+ var rings=lp.map(function(l){return l.slice().reverse()}),total=0;rings.forEach(function(r){total+=r.length});
+ if(total>6000)return{err:"切断面が複雑すぎて分割できませんでした。位置や向きを変えてみてください。"};
+ var outers=[],holes=[];rings.forEach(function(r){(area2(r)>0?outers:holes).push(r)});
+ if(!outers.length)return{err:"切断面を作れませんでした。"};
+ var L=Math.min(6,0.4*Math.min(c,dm[2]-c)),pk=L>=2?pickPins(rings,clr):{pins:[],r:0},r=pk.r;
+ var hA=holes.concat(pk.pins.map(function(p){return circ(p[0],p[1],r).reverse()})),hB=holes.concat(pk.pins.map(function(p){return circ(p[0],p[1],r+clr).reverse()}));
+ var capA=capTris(outers,hA),capB=capTris(outers,hB);
+ if(!capA||!capB)return{err:"切断面の面張りに失敗しました。位置を少し変えてみてください。"};
+ var A=cm.lo,B=cm.hi;
+ capA.forEach(function(t){pT(A,[t[0][0],t[0][1],c],[t[1][0],t[1][1],c],[t[2][0],t[2][1],c])});
+ capB.forEach(function(t){pT(B,[t[0][0],t[0][1],c],[t[2][0],t[2][1],c],[t[1][0],t[1][1],c])});
+ pk.pins.forEach(function(p){addCyl(A,p[0],p[1],r,c,c+L,false);addCyl(B,p[0],p[1],r+clr,c,c+L+0.6,true)});
+ var sa=stlOf(A),sb=stlOf(B);
+ return{a:sa.bytes,b:sb.bytes,dA:sa.dims,dB:sb.dims,pins:pk.pins.length,r:r,L:L,ax:ax,pct:pct};
+}
+$("split").onclick=function(){
+ if(!M||!WMok||!DL)return;
+ $("splitNote").textContent="計算中…";$("splitFacts").innerHTML="";
+ setTimeout(function(){
+  var r;try{r=splitModel()}catch(e){r={err:"分割中にエラーが起きました。"}}
+  if(r.err){$("splitNote").textContent=r.err;return}
+  var p=pr(),fit=function(d){return p?(d[0]<=p[1]&&d[1]<=p[2]&&d[2]<=p[3]?"(収まる)":"(まだ大きい)"):""};
+  $("splitFacts").innerHTML="<dt>切る向き</dt><dd>"+"XYZ"[r.ax]+"軸 "+r.pct+"%</dd><dt>パーツA</dt><dd>"+r.dA.map(r1).join("×")+" mm "+fit(r.dA)+"</dd><dt>パーツB</dt><dd>"+r.dB.map(r1).join("×")+" mm "+fit(r.dB)+"</dd><dt>ピン</dt><dd>"+(r.pins?r.pins+" 本(太さ "+r1(r.r*2)+" mm・長さ "+r1(r.L)+" mm)":"なし")+"</dd>";
+  var base=M.name.replace(/\.stl$/i,"").replace(/[^\w\-]+/g,"_")||"model";
+  $("splitNote").textContent="保存の確認を待っています…";
+  DL.save({filename:base+"_parts.zip",data:zip([[base+"_partA.stl",r.a],[base+"_partB.stl",r.b]]).buffer}).then(function(){
+   $("splitNote").textContent=(r.pins?"保存しました。Aのピンを、Bの穴に差し込んで接着してください。":"ピンを付ける余白がなかったので、ピンなしで分けました。接着剤で合わせてください。")+" 切り口が上下になる向きで書き出しています。"},
+   function(e){$("splitNote").textContent=e&&e.code==="declined"?"保存をキャンセルしました。":"保存できませんでした("+(e&&e.code||"不明")+")。"})
+ },30)};
+function setT(ax,val){
+ if(!M||!(val>0))return;
+ if($("lock").checked){var s=val/M.o[ax];T=[M.o[0]*s,M.o[1]*s,M.o[2]*s]}else T[ax]=val;
+ syncInputs(ax);derived();schedule()}
+["tx","ty","tz"].forEach(function(id,ax){$(id).oninput=function(){setT(ax,parseFloat(this.value))}});
+$("lock").onchange=function(){if(M&&$("lock").checked){var s=T[0]/M.o[0];T=[M.o[0]*s,M.o[1]*s,M.o[2]*s];syncInputs(-1);derived();schedule()}};
+function syncInputs(skip){["tx","ty","tz"].forEach(function(id,ax){if(ax!==skip)$(id).value=r1(T[ax])})}
+function fits(){var p=pr();if(!M||!p)return null;var D=WMok?WM.dims:T;return D[0]<=p[1]&&D[1]<=p[2]&&D[2]<=p[3]}
+function derived(){
+ var f=fits(),st=$("fit");
+ if(!M){st.textContent="";$("big").textContent="";$("facts").innerHTML=""}
+ else if(f===null){st.textContent="機種を選ぶと、造形範囲に収まるか確認できます。";st.className="status"}
+ else if(f){st.textContent="造形範囲に収まります。";st.className="status ok"}
+ else{var D=WMok?WM.dims:T,p=pr(),s=Math.min(p[1]/D[0],p[2]/D[1],p[3]/D[2]);st.textContent="造形範囲を超えています。倍率 "+Math.floor(s*100)+"% 以下なら収まります。";st.className="status ng"}
+ updBtn();
+}
+function updBtn(){
+ $("go").textContent=S.run?"リセット":"造形を開始";
+ $("go").disabled=!S.run&&!(M&&EST&&pr()&&fits());
+ $("stop").disabled=!S.run;
+ $("dl").disabled=!(M&&SL&&DL);
+ $("split").disabled=!(M&&SL&&WMok&&DL);
+}
+function tick(){var c=$("clock");c.textContent=S.run?fmt(Date.now()-S.run.t0):"00:00:00";c.className="clock"+(S.run?" run":"")}
+setInterval(function(){if(S.run)tick()},250);
+$("go").onclick=function(){
+ if(S.run){S.run=null}
+ else{S.run={t0:Date.now(),eq:S.sel,file:M.name,dims:T.map(r1),est:Math.round(EST.sec),raw:Math.round(EST.raw)}}
+ save();render()};
+$("stop").onclick=function(){
+ if(!S.run)return;var r=S.run;
+ S.logs.push({at:r.t0,eq:r.eq,file:r.file,dims:r.dims,est:r.est,raw:r.raw,ms:Date.now()-r.t0});
+ S.run=null;save();render();showEst()};
+function diff(l){return l.est>0?Math.round((l.ms/1000-l.est)/l.est*100):0}
+function drawLog(){
+ $("log").innerHTML=S.logs.length?"<table><tr><th>日時</th><th>機種</th><th>ファイル</th><th>サイズ(mm)</th><th class=n>計算</th><th class=n>実測</th><th class=n>差</th><th></th></tr>"+
+ S.logs.slice().reverse().map(function(l,i){var d=new Date(l.at),idx=S.logs.length-1-i,df=diff(l);
+  return"<tr><td>"+(d.getMonth()+1)+"/"+d.getDate()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+"</td><td>"+esc(l.eq)+"</td><td>"+esc(l.file)+"</td><td>"+l.dims.join("×")+"</td><td class=n>"+fmt(l.est*1000)+"</td><td class=n>"+fmt(l.ms)+"</td><td class=n>"+(df>0?"+":"")+df+"%</td><td><button class=x data-i="+idx+" aria-label=削除>×</button></td></tr>"}).join("")+"</table>"
+ :"<p class=empty>造形を実測すると、計算した時間との差がここに並びます。</p>";
+ Array.prototype.forEach.call($("log").querySelectorAll(".x"),function(b){b.onclick=function(){S.logs.splice(+b.dataset.i,1);save();render();showEst()}});
+}
+$("cadd").onclick=function(){
+ var n=$("cn").value.trim(),x=+$("cx").value,y=+$("cy").value,z=+$("cz").value;
+ if(n&&x>0&&y>0&&z>0&&!all().some(function(a){return a[0]===n})){S.custom.push([n,x,y,z,100,3000,12]);S.sel=n;fillSpeeds();$("cn").value=$("cx").value=$("cy").value=$("cz").value="";save();render();showEst()}};
+$("clear").onclick=function(){if(S.logs.length&&confirm("記録をすべて削除しますか?")){S.logs=[];save();render();showEst()}};
+$("csv").onclick=function(){
+ var t="日時,機種,ファイル,X,Y,Z,計算(秒),実測(秒)\n"+S.logs.map(function(l){return[new Date(l.at).toLocaleString("ja-JP"),l.eq,l.file,l.dims[0],l.dims[1],l.dims[2],l.est,Math.round(l.ms/1000)].map(function(v){return'"'+String(v).replace(/"/g,'""')+'"'}).join(",")}).join("\n");
+ var b=$("csv");
+ try{navigator.clipboard.writeText(t).then(function(){b.textContent="コピーしました"},function(){b.textContent="コピーできませんでした"})}catch(e){b.textContent="コピーできませんでした"}
+ setTimeout(function(){b.textContent="CSVをコピー"},2000)};
+function render(){
+ drawPr();drawLog();
+ ["tx","ty","tz"].forEach(function(id){$(id).disabled=!M||!!S.run});
+ $("lock").disabled=!!S.run;
+ if(M)syncInputs(-1);
+ derived();
+ $("state").textContent=S.run?S.run.eq+" ・ "+S.run.file+" を計測中(計算 "+jp(S.run.est)+")":(M?"実際に造形するときに開始を押すと、計算との差を記録できます":"STLを読み込んでください");
+tick();drawPrev();
+}
+if(S.sel&&pr())fillSpeeds();
+if(window.claude&&claude.use){claude.use("downloads").then(function(d){DL=d;if(!d)$("dlNote").textContent="この画面ではダウンロードを使えません。";updBtn()},function(){})}
+render();
+})();
+</script>
+</body>
+</html>
